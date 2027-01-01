@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-ios:
     name: Build StreamStage IPA
@@ -13,11 +16,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Show available Xcode versions
-        run: |
-          xcodebuild -version
-          ls -d /Applications/Xcode*.app || true
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -47,9 +45,10 @@ jobs:
           zip -r -q StreamStage.ipa Payload
           ls -lh StreamStage.ipa
 
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish direct IPA to GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: StreamStage-iOS-IPA
-          path: build/StreamStage.ipa
-          retention-days: 14
+          tag_name: latest
+          name: StreamStage Latest Build
+          body: Прямая ссылка на StreamStage.ipa (сборка #${{ github.run_number }}).
+          files: build/StreamStage.ipa
