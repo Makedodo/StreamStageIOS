@@ -6,6 +6,11 @@ options:
   xcodeVersion: "16.0"
   createIntermediateGroups: true
 
+packages:
+  HaishinKit:
+    url: https://github.com/HaishinKit/HaishinKit.swift.git
+    exactVersion: 1.9.7
+
 settings:
   base:
     SWIFT_VERSION: "5.9"
@@ -23,6 +28,9 @@ targets:
       - path: StreamStage
         excludes:
           - "**/*.md"
+    dependencies:
+      - package: HaishinKit
+        product: HaishinKit
     info:
       path: StreamStage/Info.plist
       properties:
@@ -31,7 +39,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSCameraUsageDescription: "Камера с датчиками TrueDepth и LiDAR используется для вырезания фона в реальном времени во время интерактивного стрима."
-        NSMicrophoneUsageDescription: "Микрофон нужен для захвата голоса во время трансляций."
+        NSMicrophoneUsageDescription: "Микрофон нужен для захвата голоса во время прямых эфиров."
         NSLocalNetworkUsageDescription: "Локальная сеть нужна для подключения к WebSocket-мосту событий (TikTok, Twitch, YouTube)."
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
@@ -48,8 +56,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.maxrus.streamstage.app
         INFOPLIST_FILE: StreamStage/Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "2"
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
         CODE_SIGNING_ALLOWED: "NO"
         CODE_SIGNING_REQUIRED: "NO"

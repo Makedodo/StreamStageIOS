@@ -44,17 +44,26 @@ final class DepthCameraManager: NSObject, ObservableObject {
     @Published var statusError: String?
 
     private let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "streamstage.camera.session")
+    private let sessionQueue = DispatchQueue(label: "streamstage.camera.session", qos: .userInitiated)
+    private let processingQueue = DispatchQueue(label: "streamstage.camera.processing", qos: .userInteractive)
     private let videoOutput = AVCaptureVideoDataOutput()
     private let depthOutput = AVCaptureDepthDataOutput()
     private var synchronizer: AVCaptureDataOutputSynchronizer?
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    private let ciContext = CIContext(options: [
+        .useSoftwareRenderer: false,
+        .cacheIntermediates: false
+    ])
     private let personSegmentationRequest: VNGeneratePersonSegmentationRequest = {
         let req = VNGeneratePersonSegmentationRequest()
-        req.qualityLevel = .balanced
+        req.qualityLevel = .fast
         req.outputPixelFormat = kCVPixelFormatType_OneComponent8
         return req
     }()
+
+    private var isProcessingFrame = false
+    private var frameCounter: Int = 0
+    private var cachedVisionMask: CIImage?
 
     override init() {
         super.init()
@@ -89,6 +98,7 @@ final class DepthCameraManager: NSObject, ObservableObject {
 
     func toggleCamera() {
         let next: CameraSide = (activeCamera == .frontTrueDepth) ? .backLiDAR : .frontTrueDepth
+        cachedVisionMask = nil
         DispatchQueue.main.async {
             self.activeCamera = next
         }
@@ -107,7 +117,7 @@ final class DepthCameraManager: NSObject, ObservableObject {
                 return (trueDepth, "TrueDepth (фронт)", true)
             }
             if let fallbackFront = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) {
-                return (fallbackFront, "Фронтальная (Vision fallback)", false)
+                return (fallbackFront, "Фронтальная (Vision)", false)
             }
         } else {
             if let lidar = AVCaptureDevice.DiscoverySession(
@@ -122,10 +132,10 @@ final class DepthCameraManager: NSObject, ObservableObject {
                 mediaType: .video,
                 position: .back
             ).devices.first {
-                return (dual, "Задняя Depth (fallback)", true)
+                return (dual, "Задняя Depth", true)
             }
             if let fallbackBack = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) {
-                return (fallbackBack, "Задняя (Vision fallback)", false)
+                return (fallbackBack, "Задняя (Vision)", false)
             }
         }
         return nil
@@ -238,64 +248,66 @@ final class DepthCameraManager: NSObject, ObservableObject {
         let preferred = formats.filter {
             CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_DepthFloat32
         }
-        return (preferred.isEmpty ? formats : preferred).max(by: {
+        return (preferred.isEmpty ? formats : preferred).min(by: {
             CMVideoFormatDescriptionGetDimensions($0.formatDescription).width <
             CMVideoFormatDescriptionGetDimensions($1.formatDescription).width
         })
     }
 
-    private func processFrame(rgbBuffer: CVPixelBuffer, depthData: AVDepthData?) {
-        let rgbImage = CIImage(cvPixelBuffer: rgbBuffer)
-        let extent = rgbImage.extent
+    private func enqueueFrame(rgbBuffer: CVPixelBuffer, depthData: AVDepthData?) {
+        guard !isProcessingFrame else { return }
+        isProcessingFrame = true
 
-        var finalMask: CIImage?
+        let mode = cutoutMode
+        let cutoff = depthCutoffMeters
+        let feather = max(0.06, edgeSoftness)
+        frameCounter += 1
+        let refreshVision = (frameCounter % 3 == 1) || (cachedVisionMask == nil)
 
-        switch cutoutMode {
-        case .depthAuto:
-            if let depthMask = makeDepthMask(from: depthData, targetExtent: extent) {
-                finalMask = depthMask
-            } else {
-                finalMask = makeVisionMask(from: rgbBuffer, targetExtent: extent)
-            }
-        case .visionOnly:
-            finalMask = makeVisionMask(from: rgbBuffer, targetExtent: extent)
-        case .hybrid:
-            let depthMask = makeDepthMask(from: depthData, targetExtent: extent)
-            let visionMask = makeVisionMask(from: rgbBuffer, targetExtent: extent)
-            if let d = depthMask, let v = visionMask {
-                if let blend = CIFilter(name: "CIMultiplyCompositing") {
-                    blend.setValue(d, forKey: kCIInputImageKey)
-                    blend.setValue(v, forKey: kCIInputBackgroundImageKey)
-                    finalMask = blend.outputImage?.cropped(to: extent) ?? v
+        processingQueue.async { [weak self] in
+            guard let self else { return }
+            defer { self.isProcessingFrame = false }
+
+            let rgbImage = CIImage(cvPixelBuffer: rgbBuffer)
+            let extent = rgbImage.extent
+
+            var finalMask: CIImage?
+
+            switch mode {
+            case .depthAuto:
+                finalMask = self.makeGPUDepthMask(from: depthData, targetExtent: extent, cutoff: cutoff, feather: feather)
+                    ?? self.getVisionMask(from: rgbBuffer, targetExtent: extent, refresh: refreshVision)
+            case .visionOnly:
+                finalMask = self.getVisionMask(from: rgbBuffer, targetExtent: extent, refresh: refreshVision)
+            case .hybrid:
+                let depthMask = self.makeGPUDepthMask(from: depthData, targetExtent: extent, cutoff: cutoff, feather: feather)
+                let visionMask = self.getVisionMask(from: rgbBuffer, targetExtent: extent, refresh: refreshVision)
+                if let d = depthMask, let v = visionMask {
+                    finalMask = d.applyingFilter("CIMultiplyCompositing", parameters: [
+                        kCIInputBackgroundImageKey: v
+                    ]).cropped(to: extent)
                 } else {
-                    finalMask = v
+                    finalMask = depthMask ?? visionMask
                 }
-            } else {
-                finalMask = depthMask ?? visionMask
             }
-        }
 
-        guard let mask = finalMask else { return }
+            guard let mask = finalMask else { return }
 
-        let clearBG = CIImage.empty().cropped(to: extent)
-        let composited: CIImage
-        if let filter = CIFilter(name: "CIBlendWithMask") {
-            filter.setValue(rgbImage, forKey: kCIInputImageKey)
-            filter.setValue(clearBG, forKey: kCIInputBackgroundImageKey)
-            filter.setValue(mask, forKey: kCIInputMaskImageKey)
-            composited = filter.outputImage?.cropped(to: extent) ?? rgbImage
-        } else {
-            composited = rgbImage
-        }
+            let composited = rgbImage.applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: CIImage.empty().cropped(to: extent),
+                kCIInputMaskImageKey: mask
+            ]).cropped(to: extent)
 
-        if let cgImage = ciContext.createCGImage(composited, from: extent) {
-            DispatchQueue.main.async {
-                self.cutoutImage = cgImage
+            if let cgImage = self.ciContext.createCGImage(composited, from: extent) {
+                DispatchQueue.main.async {
+                    self.cutoutImage = cgImage
+                }
             }
         }
     }
 
-    private func makeDepthMask(from depthData: AVDepthData?, targetExtent: CGRect) -> CIImage? {
+    /// Полностью GPU-маска глубины (без перебора пикселей в Swift).
+    private func makeGPUDepthMask(from depthData: AVDepthData?, targetExtent: CGRect, cutoff: Float, feather: Float) -> CIImage? {
         guard let depthData else { return nil }
         let converted: AVDepthData
         if depthData.depthDataType != kCVPixelFormatType_DepthFloat32 {
@@ -304,80 +316,55 @@ final class DepthCameraManager: NSObject, ObservableObject {
             converted = depthData
         }
 
-        let depthBuffer = converted.depthDataMap
-        let width = CVPixelBufferGetWidth(depthBuffer)
-        let height = CVPixelBufferGetHeight(depthBuffer)
-        guard width > 0, height > 0 else { return nil }
+        let depthImage = CIImage(cvPixelBuffer: converted.depthDataMap)
+        let dExtent = depthImage.extent
+        guard dExtent.width > 0, dExtent.height > 0 else { return nil }
 
-        CVPixelBufferLockBaseAddress(depthBuffer, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(depthBuffer, .readOnly) }
+        // Переводим метры глубины в [0..1] маску на GPU:
+        // d <= cutoff - feather -> 1.0 (человек), d >= cutoff + feather -> 0.0 (фон)
+        let slope = CGFloat(-1.0 / (2.0 * feather))
+        let bias = CGFloat((cutoff + feather) / (2.0 * feather))
 
-        guard let base = CVPixelBufferGetBaseAddress(depthBuffer) else { return nil }
-        let floatPtr = base.assumingMemoryBound(to: Float.self)
-        let rowStride = CVPixelBufferGetBytesPerRow(depthBuffer) / MemoryLayout<Float>.size
+        let thresholded = depthImage
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: slope, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: slope, y: 0, z: 0, w: 0),
+                "inputBVector": CIVector(x: slope, y: 0, z: 0, w: 0),
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 1)
+            ])
+            .applyingFilter("CIColorClamp", parameters: [
+                "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 1),
+                "inputMaxComponents": CIVector(x: 1, y: 1, z: 1, w: 1)
+            ])
 
-        var maskBytes = [UInt8](repeating: 0, count: width * height)
-        let cutoff = depthCutoffMeters
-        let feather = max(0.05, edgeSoftness)
-
-        for y in 0..<height {
-            let row = floatPtr.advanced(by: y * rowStride)
-            let outRowOffset = y * width
-            for x in 0..<width {
-                let d = row[x]
-                if !d.isFinite || d <= 0.05 {
-                    maskBytes[outRowOffset + x] = 0
-                } else if d <= cutoff - feather {
-                    maskBytes[outRowOffset + x] = 255
-                } else if d >= cutoff + feather {
-                    maskBytes[outRowOffset + x] = 0
-                } else {
-                    let t = (cutoff + feather - d) / (2.0 * feather)
-                    maskBytes[outRowOffset + x] = UInt8(max(0, min(255, t * 255.0)))
-                }
-            }
-        }
-
-        let data = Data(maskBytes)
-        guard let provider = CGDataProvider(data: data as CFData),
-              let cgMask = CGImage(
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bitsPerPixel: 8,
-                bytesPerRow: width,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-                provider: provider,
-                decode: nil,
-                shouldInterpolate: true,
-                intent: .defaultIntent
-              ) else { return nil }
-
-        let ciMask = CIImage(cgImage: cgMask)
-        let scaleX = targetExtent.width / ciMask.extent.width
-        let scaleY = targetExtent.height / ciMask.extent.height
-        return ciMask
+        let scaleX = targetExtent.width / dExtent.width
+        let scaleY = targetExtent.height / dExtent.height
+        return thresholded
             .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
-            .applyingGaussianBlur(sigma: 1.5)
             .cropped(to: targetExtent)
     }
 
-    private func makeVisionMask(from rgbBuffer: CVPixelBuffer, targetExtent: CGRect) -> CIImage? {
+    private func getVisionMask(from rgbBuffer: CVPixelBuffer, targetExtent: CGRect, refresh: Bool) -> CIImage? {
+        if !refresh, let cached = cachedVisionMask {
+            return cached
+        }
         let handler = VNImageRequestHandler(cvPixelBuffer: rgbBuffer, orientation: .up, options: [:])
         do {
             try handler.perform([personSegmentationRequest])
             guard let maskPixelBuffer = personSegmentationRequest.results?.first?.pixelBuffer else {
-                return nil
+                return cachedVisionMask
             }
             let ciMask = CIImage(cvPixelBuffer: maskPixelBuffer)
             let scaleX = targetExtent.width / ciMask.extent.width
             let scaleY = targetExtent.height / ciMask.extent.height
-            return ciMask
+            let scaled = ciMask
                 .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
                 .cropped(to: targetExtent)
+            cachedVisionMask = scaled
+            return scaled
         } catch {
-            return nil
+            return cachedVisionMask
         }
     }
 }
@@ -397,7 +384,7 @@ extension DepthCameraManager: AVCaptureDataOutputSynchronizerDelegate {
             depthData = syncedDepth.depthData
         }
 
-        processFrame(rgbBuffer: rgbBuffer, depthData: depthData)
+        enqueueFrame(rgbBuffer: rgbBuffer, depthData: depthData)
     }
 }
 
@@ -408,6 +395,6 @@ extension DepthCameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         from connection: AVCaptureConnection
     ) {
         guard let rgbBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        processFrame(rgbBuffer: rgbBuffer, depthData: nil)
+        enqueueFrame(rgbBuffer: rgbBuffer, depthData: nil)
     }
 }

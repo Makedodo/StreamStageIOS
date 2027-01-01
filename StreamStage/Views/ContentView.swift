@@ -4,72 +4,18 @@ struct ContentView: View {
     @EnvironmentObject var cameraManager: DepthCameraManager
     @EnvironmentObject var eventEngine: EventEngine
     @EnvironmentObject var bridgeClient: EventBridgeClient
+    @EnvironmentObject var streamManager: RTMPStreamManager
 
     @State private var showEditor = false
     @State private var showBridge = false
+    @State private var showStreamSettings = false
     @State private var showCameraControls = false
 
     var body: some View {
         ZStack {
-            // 1. Задний слой сцены (космос, поверхность, внутренняя полость кратера)
-            SceneCanvasView(style: eventEngine.currentScene.backdrop)
+            broadcastStage
+                .ignoresSafeArea()
 
-            // 2. Прожектор для EMPEROR (за спиной стримера)
-            if eventEngine.showEmperorSpotlight {
-                EmperorSpotlightOverlay()
-            }
-
-            // 3. Вырезанный стример (стоит у нижней кромки прямо над ямой)
-            GeometryReader { geo in
-                if let cgImage = cameraManager.cutoutImage {
-                    Image(decorative: cgImage, scale: 1.0, orientation: .up)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: geo.size.width, height: geo.size.height * 0.74, alignment: .bottom)
-                        .scaleEffect(x: eventEngine.streamerScale * eventEngine.streamerScaleX,
-                                     y: eventEngine.streamerScale * eventEngine.streamerScaleY,
-                                     anchor: .bottom)
-                        .rotationEffect(.degrees(eventEngine.streamerRotation), anchor: .center)
-                        .offset(y: eventEngine.streamerOffsetY)
-                        .opacity(eventEngine.streamerOpacity)
-                        .frame(width: geo.size.width, height: geo.size.height - 96, alignment: .bottom)
-                } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "viewfinder")
-                            .font(.system(size: 36, weight: .light))
-                            .foregroundStyle(.white.opacity(0.6))
-                        Text(cameraManager.statusError ?? cameraManager.activeSensorLabel)
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.75))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 32)
-                    }
-                    .frame(width: geo.size.width, height: geo.size.height)
-                }
-            }
-            .ignoresSafeArea()
-
-            // 4. Передняя кромка кратера -- перекрывает стримера при падении в HOLE
-            SceneForegroundLayer(style: eventEngine.currentScene.backdrop)
-
-            // 5. Эффекты поверх сцены
-            if eventEngine.showDustWave {
-                DustShockwaveOverlay()
-            }
-            if let flash = eventEngine.flashColor {
-                flash.opacity(0.55).ignoresSafeArea().allowsHitTesting(false)
-            }
-            if eventEngine.showGlassSmash {
-                GlassSmashOverlay()
-            }
-            if eventEngine.showMeteors {
-                MeteorShowerOverlay()
-            }
-            if eventEngine.showHearts {
-                HeartBurstOverlay()
-            }
-
-            // 6. Чистый эфирный HUD (без лишнего декора)
             VStack(spacing: 8) {
                 topStatusBar
                 goalBar
@@ -107,6 +53,9 @@ struct ContentView: View {
         .offset(x: eventEngine.screenShakeX, y: eventEngine.screenShakeY)
         .onAppear {
             cameraManager.start()
+            streamManager.frameProvider = {
+                renderStageFrame()
+            }
         }
         .sheet(isPresented: $showEditor) {
             SceneEditorView(scene: eventEngine.currentScene)
@@ -117,15 +66,84 @@ struct ContentView: View {
                 .environmentObject(bridgeClient)
                 .environmentObject(eventEngine)
         }
+        .sheet(isPresented: $showStreamSettings) {
+            StreamSettingsView()
+                .environmentObject(streamManager)
+        }
+    }
+
+    private var broadcastStage: some View {
+        ZStack {
+            SceneCanvasView(style: eventEngine.currentScene.backdrop)
+
+            if eventEngine.showEmperorSpotlight {
+                EmperorSpotlightOverlay()
+            }
+
+            GeometryReader { geo in
+                if let cgImage = cameraManager.cutoutImage {
+                    Image(decorative: cgImage, scale: 1.0, orientation: .up)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: geo.size.width, height: geo.size.height * 0.74, alignment: .bottom)
+                        .scaleEffect(x: eventEngine.streamerScale * eventEngine.streamerScaleX,
+                                     y: eventEngine.streamerScale * eventEngine.streamerScaleY,
+                                     anchor: .bottom)
+                        .rotationEffect(.degrees(eventEngine.streamerRotation), anchor: .center)
+                        .offset(y: eventEngine.streamerOffsetY)
+                        .opacity(eventEngine.streamerOpacity)
+                        .frame(width: geo.size.width, height: geo.size.height - 96, alignment: .bottom)
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "viewfinder")
+                            .font(.system(size: 36, weight: .light))
+                            .foregroundStyle(.white.opacity(0.6))
+                        Text(cameraManager.statusError ?? cameraManager.activeSensorLabel)
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.75))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                }
+            }
+
+            SceneForegroundLayer(style: eventEngine.currentScene.backdrop)
+
+            if eventEngine.showDustWave {
+                DustShockwaveOverlay()
+            }
+            if let flash = eventEngine.flashColor {
+                flash.opacity(0.55).allowsHitTesting(false)
+            }
+            if eventEngine.showGlassSmash {
+                GlassSmashOverlay()
+            }
+            if eventEngine.showMeteors {
+                MeteorShowerOverlay()
+            }
+            if eventEngine.showHearts {
+                HeartBurstOverlay()
+            }
+        }
+    }
+
+    @MainActor
+    private func renderStageFrame() -> CGImage? {
+        let renderer = ImageRenderer(
+            content: broadcastStage.frame(width: 360, height: 640)
+        )
+        renderer.scale = 2.0 // 720x1280
+        return renderer.cgImage
     }
 
     private var topStatusBar: some View {
         HStack {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(cameraManager.isDepthAvailable ? Color(red: 0.25, green: 0.85, blue: 0.45) : Color.orange)
+                    .fill(streamManager.isLive ? Color.red : (cameraManager.isDepthAvailable ? Color(red: 0.25, green: 0.85, blue: 0.45) : Color.orange))
                     .frame(width: 6, height: 6)
-                Text(cameraManager.activeCamera == .frontTrueDepth ? "TrueDepth" : "LiDAR")
+                Text(streamManager.isLive ? "LIVE" : (cameraManager.activeCamera == .frontTrueDepth ? "TrueDepth" : "LiDAR"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.92))
             }
@@ -217,7 +235,6 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(.horizontal, side == "left" ? 0 : 0)
     }
 
     private var depthTuningPanel: some View {
@@ -251,7 +268,7 @@ struct ContentView: View {
     }
 
     private var bottomToolbar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             dockButton("arrow.triangle.2.circlepath.camera", label: "Камера") {
                 cameraManager.toggleCamera()
             }
@@ -260,18 +277,21 @@ struct ContentView: View {
                     showCameraControls.toggle()
                 }
             }
+            dockButton("dot.radiowaves.left.and.right", label: streamManager.isLive ? "LIVE" : "Эфир", isHighlighted: streamManager.isLive, activeColor: .red) {
+                showStreamSettings = true
+            }
             dockButton("square.grid.2x2", label: "Сцена") {
                 showEditor = true
             }
             dockButton(
-                bridgeClient.isConnected ? "dot.radiowaves.left.and.right" : "wifi.slash",
+                bridgeClient.isConnected ? "link" : "wifi.slash",
                 label: "Мост",
                 isHighlighted: bridgeClient.isConnected
             ) {
                 showBridge = true
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 14))
     }
@@ -280,19 +300,20 @@ struct ContentView: View {
         _ systemName: String,
         label: String,
         isHighlighted: Bool = false,
+        activeColor: Color = .white,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: systemName)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(isHighlighted ? .black : .white)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isHighlighted ? (activeColor == .white ? .black : .white) : .white)
                 Text(label)
                     .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(isHighlighted ? .black.opacity(0.85) : .white.opacity(0.75))
+                    .foregroundStyle(isHighlighted ? (activeColor == .white ? .black.opacity(0.85) : .white) : .white.opacity(0.75))
             }
-            .frame(width: 60, height: 42)
-            .background(isHighlighted ? Color.white : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+            .frame(width: 56, height: 42)
+            .background(isHighlighted ? activeColor : Color.clear, in: RoundedRectangle(cornerRadius: 10))
         }
     }
 }
