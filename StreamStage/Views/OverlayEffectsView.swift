@@ -1,45 +1,137 @@
 import SwiftUI
 
 struct GlassSmashOverlay: View {
+    @State private var shardProgress: CGFloat = 0
+    @State private var impactFlash: Double = 0.75
+
     var body: some View {
         GeometryReader { geo in
-            Canvas { ctx, size in
-                let center = CGPoint(x: size.width * 0.52, y: size.height * 0.42)
-                let angles: [Double] = [0.1, 0.72, 1.3, 1.95, 2.55, 3.1, 3.8, 4.45, 5.15, 5.78]
-                for angle in angles {
-                    var p = Path()
-                    p.move(to: center)
-                    let length = max(size.width, size.height) * 0.65
-                    let mid = CGPoint(
-                        x: center.x + cos(angle + 0.06) * length * 0.45,
-                        y: center.y + sin(angle + 0.06) * length * 0.45
-                    )
-                    let end = CGPoint(
-                        x: center.x + cos(angle - 0.04) * length,
-                        y: center.y + sin(angle - 0.04) * length
-                    )
-                    p.addLine(to: mid)
-                    p.addLine(to: end)
-                    ctx.stroke(p, with: .color(.white.opacity(0.88)), lineWidth: 2.2)
+            ZStack {
+                Color.white.opacity(impactFlash)
+
+                // Двухслойные трещины: тёмная глубина + острый белый блик
+                Canvas { ctx, size in
+                    let center = CGPoint(x: size.width * 0.51, y: size.height * 0.40)
+                    let rays: [(Double, CGFloat)] = [
+                        (0.08, 0.78), (0.56, 0.62), (1.12, 0.82), (1.68, 0.58),
+                        (2.18, 0.76), (2.74, 0.64), (3.22, 0.84), (3.85, 0.56),
+                        (4.42, 0.74), (4.98, 0.68), (5.52, 0.79), (5.98, 0.52)
+                    ]
+
+                    for (angle, scale) in rays {
+                        let len = max(size.width, size.height) * scale
+                        let p1 = CGPoint(x: center.x + cos(angle + 0.07) * len * 0.28, y: center.y + sin(angle + 0.07) * len * 0.28)
+                        let p2 = CGPoint(x: center.x + cos(angle - 0.05) * len * 0.62, y: center.y + sin(angle - 0.05) * len * 0.62)
+                        let p3 = CGPoint(x: center.x + cos(angle + 0.03) * len, y: center.y + sin(angle + 0.03) * len)
+
+                        var crack = Path()
+                        crack.move(to: center)
+                        crack.addLine(to: p1)
+                        crack.addLine(to: p2)
+                        crack.addLine(to: p3)
+
+                        ctx.stroke(crack, with: .color(.black.opacity(0.62)), lineWidth: 3.4)
+                        ctx.stroke(crack, with: .color(.white.opacity(0.92)), lineWidth: 1.4)
+
+                        // Мелкое ответвление
+                        var branch = Path()
+                        branch.move(to: p1)
+                        branch.addLine(to: CGPoint(x: p1.x + cos(angle + 0.55) * 46, y: p1.y + sin(angle + 0.55) * 46))
+                        ctx.stroke(branch, with: .color(.white.opacity(0.7)), lineWidth: 1.0)
+                    }
+
+                    for ring in [34.0, 82.0, 142.0] {
+                        let r = CGRect(x: center.x - ring, y: center.y - ring, width: ring * 2, height: ring * 2)
+                        ctx.stroke(Path(ellipseIn: r), with: .color(.black.opacity(0.45)), lineWidth: 2.8)
+                        ctx.stroke(Path(ellipseIn: r), with: .color(.white.opacity(0.8)), lineWidth: 1.2)
+                    }
                 }
 
-                for ring in [42.0, 92.0, 155.0] {
-                    let rect = CGRect(
-                        x: center.x - ring,
-                        y: center.y - ring,
-                        width: ring * 2,
-                        height: ring * 2
-                    )
-                    ctx.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.55)), lineWidth: 1.5)
+                // Разлетающиеся стеклянные осколки
+                ForEach(0..<10, id: \.self) { i in
+                    let angle = Double(i) * (2.0 * .pi / 10.0) + 0.25
+                    let dist = shardProgress * CGFloat(90 + (i % 3) * 55)
+                    TriangleShard()
+                        .fill(Color.white.opacity(Double(max(0, 0.85 - shardProgress * 0.7))))
+                        .frame(width: CGFloat(10 + (i % 4) * 5), height: CGFloat(14 + (i % 3) * 6))
+                        .rotationEffect(.degrees(Double(shardProgress) * Double(i % 2 == 0 ? 220 : -190)))
+                        .position(
+                            x: geo.size.width * 0.51 + cos(angle) * dist,
+                            y: geo.size.height * 0.40 + sin(angle) * dist + shardProgress * shardProgress * 180
+                        )
                 }
             }
-            .overlay(alignment: .center) {
-                HStack(spacing: 24) {
-                    Image(systemName: "star.fill").foregroundStyle(.yellow).font(.system(size: 30)).offset(y: -45)
-                    Image(systemName: "star.fill").foregroundStyle(.yellow).font(.system(size: 22)).offset(y: -75)
-                    Image(systemName: "star.fill").foregroundStyle(.orange).font(.system(size: 26)).offset(y: -30)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    impactFlash = 0
                 }
-                .shadow(color: .yellow.opacity(0.8), radius: 8)
+                withAnimation(.easeOut(duration: 1.15)) {
+                    shardProgress = 1.0
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .ignoresSafeArea()
+    }
+}
+
+private struct TriangleShard: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY * 0.85))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct DustShockwaveOverlay: View {
+    @State private var expand: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            Ellipse()
+                .stroke(Color.white.opacity(Double(max(0, 0.65 - expand * 0.65))), lineWidth: max(1, 7 * (1 - expand)))
+                .frame(width: 90 + expand * 280, height: 22 + expand * 52)
+                .position(x: geo.size.width / 2, y: geo.size.height - 110)
+                .onAppear {
+                    withAnimation(.easeOut(duration: 0.52)) {
+                        expand = 1.0
+                    }
+                }
+        }
+        .allowsHitTesting(false)
+        .ignoresSafeArea()
+    }
+}
+
+struct EmperorSpotlightOverlay: View {
+    @State private var alpha: Double = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                Path { p in
+                    p.move(to: CGPoint(x: geo.size.width * 0.35, y: 0))
+                    p.addLine(to: CGPoint(x: geo.size.width * 0.65, y: 0))
+                    p.addLine(to: CGPoint(x: geo.size.width * 0.92, y: geo.size.height))
+                    p.addLine(to: CGPoint(x: geo.size.width * 0.08, y: geo.size.height))
+                    p.closeSubpath()
+                }
+                .fill(
+                    LinearGradient(
+                        colors: [Color(red: 1.0, green: 0.84, blue: 0.32).opacity(0.32), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .opacity(alpha)
+            }
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.28)) {
+                    alpha = 1.0
+                }
             }
         }
         .allowsHitTesting(false)
@@ -53,20 +145,20 @@ struct MeteorShowerOverlay: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                ForEach(0..<8, id: \.self) { i in
+                ForEach(0..<7, id: \.self) { i in
                     Capsule()
-                        .fill(LinearGradient(colors: [.yellow, .orange, .clear], startPoint: .bottom, endPoint: .top))
-                        .frame(width: 8, height: 95)
-                        .rotationEffect(.degrees(22))
+                        .fill(LinearGradient(colors: [.white, Color.orange, .clear], startPoint: .bottom, endPoint: .top))
+                        .frame(width: 5, height: 110)
+                        .rotationEffect(.degrees(26))
                         .position(
-                            x: CGFloat((i * 59) % Int(max(100, geo.size.width))) + fallProgress * -90,
-                            y: -120 + fallProgress * (geo.size.height + 280) - CGFloat(i * 65)
+                            x: CGFloat((i * 68) % Int(max(120, geo.size.width))) + fallProgress * -110,
+                            y: -140 + fallProgress * (geo.size.height + 320) - CGFloat(i * 75)
                         )
-                        .shadow(color: .orange, radius: 10)
+                        .shadow(color: .orange.opacity(0.8), radius: 6)
                 }
             }
             .onAppear {
-                withAnimation(.linear(duration: 1.1).repeatForever(autoreverses: false)) {
+                withAnimation(.linear(duration: 0.95).repeatForever(autoreverses: false)) {
                     fallProgress = 1.0
                 }
             }
@@ -82,19 +174,19 @@ struct HeartBurstOverlay: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                ForEach(0..<14, id: \.self) { i in
+                ForEach(0..<12, id: \.self) { i in
                     Image(systemName: "heart.fill")
-                        .font(.system(size: CGFloat(18 + (i % 4) * 8)))
-                        .foregroundStyle(i % 2 == 0 ? Color.pink : Color.red)
+                        .font(.system(size: CGFloat(15 + (i % 3) * 6)))
+                        .foregroundStyle(i % 3 == 0 ? Color.white : Color(red: 0.98, green: 0.25, blue: 0.36))
                         .position(
-                            x: geo.size.width * 0.15 + CGFloat((i * 47) % Int(max(120, geo.size.width * 0.7))),
-                            y: geo.size.height * 0.85 - rise * (geo.size.height * 0.65) - CGFloat(i % 5) * 28
+                            x: geo.size.width * 0.20 + CGFloat((i * 49) % Int(max(120, geo.size.width * 0.6))),
+                            y: geo.size.height * 0.80 - rise * (geo.size.height * 0.56) - CGFloat(i % 5) * 24
                         )
-                        .opacity(Double(max(0, 1.0 - rise * 0.9)))
+                        .opacity(Double(max(0, 1.0 - rise * 0.95)))
                 }
             }
             .onAppear {
-                withAnimation(.easeOut(duration: 1.35)) {
+                withAnimation(.easeOut(duration: 1.25)) {
                     rise = 1.0
                 }
             }

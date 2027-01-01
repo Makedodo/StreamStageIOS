@@ -1,7 +1,6 @@
 import Foundation
 import SwiftUI
 
-/// Движок интерактивных сцен и событий.
 final class EventEngine: ObservableObject {
     @Published var scenes: [SceneConfig] = []
     @Published var activeSceneId: String = ""
@@ -11,6 +10,8 @@ final class EventEngine: ObservableObject {
 
     @Published var streamerOffsetY: CGFloat = 0
     @Published var streamerScale: CGFloat = 1.0
+    @Published var streamerScaleX: CGFloat = 1.0
+    @Published var streamerScaleY: CGFloat = 1.0
     @Published var streamerRotation: Double = 0
     @Published var streamerOpacity: Double = 1.0
     @Published var screenShakeX: CGFloat = 0
@@ -20,8 +21,10 @@ final class EventEngine: ObservableObject {
     @Published var showGlassSmash: Bool = false
     @Published var showMeteors: Bool = false
     @Published var showHearts: Bool = false
+    @Published var showDustWave: Bool = false
+    @Published var showEmperorSpotlight: Bool = false
     @Published var bannerText: String? = nil
-    @Published var bannerAccent: Color = .yellow
+    @Published var bannerAccent: Color = .white
 
     private let storageKey = "streamstage.saved.scenes.v1"
 
@@ -69,7 +72,7 @@ final class EventEngine: ObservableObject {
                     action: .fallIntoHole,
                     duration: 2.2,
                     goalPoints: 10,
-                    accentHex: "38BDF8",
+                    accentHex: "E5E7EB",
                     soundEnabled: true,
                     isEnabled: true
                 ),
@@ -83,7 +86,7 @@ final class EventEngine: ObservableObject {
                     action: .glassSmash,
                     duration: 2.5,
                     goalPoints: 15,
-                    accentHex: "67E8F9",
+                    accentHex: "E5E7EB",
                     soundEnabled: true,
                     isEnabled: true
                 )
@@ -221,33 +224,53 @@ final class EventEngine: ObservableObject {
 
         switch rule.action {
         case .fallIntoHole:
-            bannerText = "@\(sender) отправил вас в дыру!"
-            bannerAccent = rule.accentColor
-            withAnimation(.easeIn(duration: 0.45)) {
-                streamerOffsetY = 480
-                streamerScale = 0.25
-                streamerRotation = 220
-                streamerOpacity = 0.0
+            bannerText = "\(sender) · \(rule.label)"
+            bannerAccent = .white
+            // 1. Реальное падение за переднюю кромку кратера
+            withAnimation(.timingCurve(0.55, 0.0, 1.0, 0.45, duration: 0.46)) {
+                streamerOffsetY = 520
+                streamerScale = 0.62
+                streamerRotation = 26
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                self.streamerOffsetY = -420
-                self.streamerScale = 1.0
-                self.streamerRotation = -35
+            // 2. Телепорт наверх и падение с неба
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
                 self.streamerOpacity = 1.0
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.58)) {
+                self.streamerOffsetY = -560
+                self.streamerScale = 0.96
+                self.streamerRotation = -14
+                withAnimation(.easeIn(duration: 0.34)) {
                     self.streamerOffsetY = 0
+                    self.streamerScale = 1.0
                     self.streamerRotation = 0
+                }
+            }
+            // 3. Приземление: ударная волна пыли, тряска и squash-and-stretch
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.19) {
+                self.showDustWave = true
+                self.performShake(intensity: 11, repeats: 6)
+                withAnimation(.easeOut(duration: 0.09)) {
+                    self.streamerScaleX = 1.18
+                    self.streamerScaleY = 0.84
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.56)) {
+                        self.streamerScaleX = 1.0
+                        self.streamerScaleY = 1.0
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    self.showDustWave = false
                 }
             }
             clearBanner(after: rule.duration)
 
         case .glassSmash:
             showGlassSmash = true
-            bannerText = "@\(sender) · GLASS SMASH!"
-            bannerAccent = rule.accentColor
-            performShake(intensity: 14, repeats: 8)
+            bannerText = "\(sender) · \(rule.label)"
+            bannerAccent = .white
+            performShake(intensity: 15, repeats: 8)
             DispatchQueue.main.asyncAfter(deadline: .now() + rule.duration) {
-                withAnimation(.easeOut(duration: 0.35)) {
+                withAnimation(.easeOut(duration: 0.32)) {
                     self.showGlassSmash = false
                 }
             }
@@ -255,8 +278,8 @@ final class EventEngine: ObservableObject {
 
         case .meteorShower:
             showMeteors = true
-            bannerText = "METEOR SHOWER · @\(sender)"
-            bannerAccent = rule.accentColor
+            bannerText = "\(sender) · \(rule.label)"
+            bannerAccent = .orange
             performShake(intensity: 10, repeats: 10)
             DispatchQueue.main.asyncAfter(deadline: .now() + rule.duration) {
                 self.showMeteors = false
@@ -264,23 +287,20 @@ final class EventEngine: ObservableObject {
             clearBanner(after: rule.duration)
 
         case .spinZoom:
-            withAnimation(.easeInOut(duration: 0.7)) {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
                 streamerRotation += 360
-                streamerScale = 1.28
+                streamerScale = 1.24
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.65)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.72)) {
                     self.streamerScale = 1.0
                     self.streamerRotation = 0
                 }
             }
 
         case .colorFlash:
-            flashColor = rule.accentColor
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                self.flashColor = .white.opacity(0.6)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+            flashColor = .white
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
                 self.flashColor = nil
             }
 
@@ -291,13 +311,15 @@ final class EventEngine: ObservableObject {
             }
 
         case .emperorBanner:
-            bannerText = "👑 @\(sender) · \(rule.label)"
-            bannerAccent = rule.accentColor
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
-                streamerScale = 1.12
+            showEmperorSpotlight = true
+            bannerText = "\(sender) · \(rule.label)"
+            bannerAccent = Color(red: 1.0, green: 0.84, blue: 0.32)
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+                streamerScale = 1.08
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                withAnimation(.spring()) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + rule.duration) {
+                withAnimation(.easeOut(duration: 0.35)) {
+                    self.showEmperorSpotlight = false
                     self.streamerScale = 1.0
                 }
             }
@@ -305,23 +327,24 @@ final class EventEngine: ObservableObject {
 
         case .shake:
             performShake(intensity: 16, repeats: 9)
-            bannerText = "QUAKE · @\(sender)"
-            bannerAccent = rule.accentColor
+            bannerText = "\(sender) · \(rule.label)"
+            bannerAccent = .white
             clearBanner(after: rule.duration)
         }
     }
 
     private func performShake(intensity: CGFloat, repeats: Int) {
         for i in 0..<repeats {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.055) {
-                withAnimation(.linear(duration: 0.05)) {
-                    self.screenShakeX = (i % 2 == 0 ? 1 : -1) * intensity * CGFloat(repeats - i) / CGFloat(repeats)
-                    self.screenShakeY = CGFloat.random(in: -intensity * 0.4...intensity * 0.4)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.05) {
+                withAnimation(.linear(duration: 0.045)) {
+                    let decay = CGFloat(repeats - i) / CGFloat(repeats)
+                    self.screenShakeX = (i % 2 == 0 ? 1 : -1) * intensity * decay
+                    self.screenShakeY = CGFloat.random(in: -intensity * 0.35...intensity * 0.35) * decay
                 }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(repeats) * 0.055 + 0.05) {
-            withAnimation(.spring()) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(repeats) * 0.05 + 0.05) {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
                 self.screenShakeX = 0
                 self.screenShakeY = 0
             }

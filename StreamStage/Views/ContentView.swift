@@ -11,30 +11,51 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
+            // 1. Задний слой сцены (космос, поверхность, внутренняя полость кратера)
             SceneCanvasView(style: eventEngine.currentScene.backdrop)
 
-            if let cgImage = cameraManager.cutoutImage {
-                Image(decorative: cgImage, scale: 1.0, orientation: .up)
-                    .resizable()
-                    .scaledToFit()
-                    .scaleEffect(eventEngine.streamerScale)
-                    .rotationEffect(.degrees(eventEngine.streamerRotation))
-                    .offset(y: eventEngine.streamerOffsetY)
-                    .opacity(eventEngine.streamerOpacity)
-                    .ignoresSafeArea(edges: .bottom)
-            } else {
-                VStack(spacing: 12) {
-                    Image(systemName: "person.crop.rectangle.stack")
-                        .font(.system(size: 56))
-                        .foregroundStyle(.white.opacity(0.65))
-                    Text(cameraManager.statusError ?? cameraManager.activeSensorLabel)
-                        .font(.subheadline)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.white.opacity(0.8))
-                        .padding(.horizontal, 28)
-                }
+            // 2. Прожектор для EMPEROR (за спиной стримера)
+            if eventEngine.showEmperorSpotlight {
+                EmperorSpotlightOverlay()
             }
 
+            // 3. Вырезанный стример (стоит у нижней кромки прямо над ямой)
+            GeometryReader { geo in
+                if let cgImage = cameraManager.cutoutImage {
+                    Image(decorative: cgImage, scale: 1.0, orientation: .up)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: geo.size.width, height: geo.size.height * 0.74, alignment: .bottom)
+                        .scaleEffect(x: eventEngine.streamerScale * eventEngine.streamerScaleX,
+                                     y: eventEngine.streamerScale * eventEngine.streamerScaleY,
+                                     anchor: .bottom)
+                        .rotationEffect(.degrees(eventEngine.streamerRotation), anchor: .center)
+                        .offset(y: eventEngine.streamerOffsetY)
+                        .opacity(eventEngine.streamerOpacity)
+                        .frame(width: geo.size.width, height: geo.size.height - 96, alignment: .bottom)
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "viewfinder")
+                            .font(.system(size: 36, weight: .light))
+                            .foregroundStyle(.white.opacity(0.6))
+                        Text(cameraManager.statusError ?? cameraManager.activeSensorLabel)
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.75))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                }
+            }
+            .ignoresSafeArea()
+
+            // 4. Передняя кромка кратера -- перекрывает стримера при падении в HOLE
+            SceneForegroundLayer(style: eventEngine.currentScene.backdrop)
+
+            // 5. Эффекты поверх сцены
+            if eventEngine.showDustWave {
+                DustShockwaveOverlay()
+            }
             if let flash = eventEngine.flashColor {
                 flash.opacity(0.55).ignoresSafeArea().allowsHitTesting(false)
             }
@@ -48,27 +69,29 @@ struct ContentView: View {
                 HeartBurstOverlay()
             }
 
-            VStack(spacing: 10) {
+            // 6. Чистый эфирный HUD (без лишнего декора)
+            VStack(spacing: 8) {
                 topStatusBar
                 goalBar
 
                 if let banner = eventEngine.bannerText {
-                    Text(banner)
-                        .font(.headline.weight(.bold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(eventEngine.bannerAccent.opacity(0.92))
-                        .foregroundStyle(.black)
-                        .clipShape(Capsule())
-                        .transition(.scale.combined(with: .opacity))
+                    Text(banner.uppercased())
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(0.8)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.78))
+                        .foregroundStyle(eventEngine.bannerAccent)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
-                HStack(alignment: .center) {
+                HStack(alignment: .top) {
                     eventColumn(side: "left")
                     Spacer()
                     eventColumn(side: "right")
                 }
-                .padding(.horizontal, 8)
+                .padding(.top, 14)
 
                 Spacer()
 
@@ -78,8 +101,8 @@ struct ContentView: View {
 
                 bottomToolbar
             }
-            .padding(.top, 8)
-            .padding(.bottom, 12)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
         }
         .offset(x: eventEngine.screenShakeX, y: eventEngine.screenShakeY)
         .onAppear {
@@ -100,14 +123,15 @@ struct ContentView: View {
         HStack {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(cameraManager.isDepthAvailable ? Color.green : Color.orange)
-                    .frame(width: 8, height: 8)
-                Text(cameraManager.activeSensorLabel)
-                    .font(.caption.weight(.semibold))
+                    .fill(cameraManager.isDepthAvailable ? Color(red: 0.25, green: 0.85, blue: 0.45) : Color.orange)
+                    .frame(width: 6, height: 6)
+                Text(cameraManager.activeCamera == .frontTrueDepth ? "TrueDepth" : "LiDAR")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(.ultraThinMaterial, in: Capsule())
+            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
 
             Spacer()
 
@@ -118,13 +142,17 @@ struct ContentView: View {
                     }
                 }
             } label: {
-                Label(eventEngine.currentScene.name, systemImage: "film.stack")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: Capsule())
+                HStack(spacing: 5) {
+                    Text(eventEngine.currentScene.name)
+                        .font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
             }
-            .tint(.white)
         }
         .padding(.horizontal, 12)
     }
@@ -135,70 +163,66 @@ struct ContentView: View {
 
         return VStack(spacing: 4) {
             HStack(spacing: 6) {
-                Image(systemName: "heart.fill")
-                    .foregroundStyle(.pink)
-                    .font(.caption2)
-                Text("\(eventEngine.goalProgress) / \(target)")
-                    .font(.caption2.monospacedDigit().weight(.bold))
-                Text("· \(eventEngine.currentScene.goalLabel)")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.yellow)
+                Text("\(eventEngine.goalProgress)/\(target)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+                Text(eventEngine.currentScene.goalLabel)
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(.white.opacity(0.72))
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.2))
-                    Capsule()
-                        .fill(LinearGradient(colors: [.pink, .orange, .yellow], startPoint: .leading, endPoint: .trailing))
+                    Rectangle().fill(Color.white.opacity(0.2))
+                    Rectangle()
+                        .fill(Color.white)
                         .frame(width: geo.size.width * ratio)
-                        .animation(.spring(response: 0.35), value: ratio)
+                        .animation(.easeOut(duration: 0.25), value: ratio)
                 }
             }
-            .frame(height: 8)
-            .frame(maxWidth: 240)
+            .frame(height: 3)
+            .frame(maxWidth: 196)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func eventColumn(side: String) -> some View {
         let rules = eventEngine.currentScene.events.filter { $0.isEnabled && $0.side == side }
-        return VStack(alignment: side == "left" ? .leading : .trailing, spacing: 6) {
+        return VStack(alignment: side == "left" ? .leading : .trailing, spacing: 4) {
             ForEach(rules) { rule in
+                let isActive = eventEngine.activeEvents.contains(where: { $0.rule.id == rule.id })
                 Button {
                     eventEngine.trigger(rule: rule, sender: "TEST")
                 } label: {
                     HStack(spacing: 6) {
                         if side == "left" {
-                            Image(systemName: rule.icon)
-                                .foregroundStyle(rule.accentColor)
-                                .font(.caption2)
+                            Rectangle()
+                                .fill(isActive ? Color.white : Color.white.opacity(0.28))
+                                .frame(width: 2, height: 14)
                         }
                         Text(rule.label)
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
+                            .tracking(0.4)
+                            .foregroundStyle(isActive ? .black : .white.opacity(0.95))
                             .lineLimit(1)
                         if side == "right" {
-                            Image(systemName: rule.icon)
-                                .foregroundStyle(rule.accentColor)
-                                .font(.caption2)
+                            Rectangle()
+                                .fill(isActive ? Color.white : Color.white.opacity(0.28))
+                                .frame(width: 2, height: 14)
                         }
                     }
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.62), in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(rule.accentColor.opacity(0.75), lineWidth: 1)
-                    )
+                    .background(isActive ? Color.white : Color.black.opacity(0.58))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
                 }
             }
         }
+        .padding(.horizontal, side == "left" ? 0 : 0)
     }
 
     private var depthTuningPanel: some View {
         VStack(spacing: 8) {
-            Picker("Режим вырезания", selection: $cameraManager.cutoutMode) {
+            Picker("Режим", selection: $cameraManager.cutoutMode) {
                 ForEach(CutoutMode.allCases) { mode in
                     Text(mode.shortName).tag(mode)
                 }
@@ -206,68 +230,69 @@ struct ContentView: View {
             .pickerStyle(.segmented)
 
             HStack {
-                Text("Дистанция: \(String(format: "%.2f", cameraManager.depthCutoffMeters)) м")
-                    .font(.caption.monospacedDigit())
+                Text("Дист: \(String(format: "%.2f", cameraManager.depthCutoffMeters)) м")
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(width: 92, alignment: .leading)
                 Slider(value: $cameraManager.depthCutoffMeters, in: 0.4...4.0, step: 0.05)
+                    .tint(.white)
             }
 
             HStack {
-                Text("Мягкость края: \(String(format: "%.2f", cameraManager.edgeSoftness))")
-                    .font(.caption.monospacedDigit())
+                Text("Край: \(String(format: "%.2f", cameraManager.edgeSoftness))")
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(width: 92, alignment: .leading)
                 Slider(value: $cameraManager.edgeSoftness, in: 0.05...0.7, step: 0.02)
+                    .tint(.white)
             }
         }
         .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 12))
         .padding(.horizontal, 12)
     }
 
     private var bottomToolbar: some View {
-        HStack(spacing: 14) {
-            Button {
+        HStack(spacing: 6) {
+            dockButton("arrow.triangle.2.circlepath.camera", label: "Камера") {
                 cameraManager.toggleCamera()
-            } label: {
-                toolbarIcon("arrow.triangle.2.circlepath.camera.fill", label: "Камера")
             }
-
-            Button {
-                withAnimation(.spring()) {
+            dockButton("slider.horizontal.3", label: "Depth", isHighlighted: showCameraControls) {
+                withAnimation(.easeOut(duration: 0.2)) {
                     showCameraControls.toggle()
                 }
-            } label: {
-                toolbarIcon("slider.horizontal.3", label: "Depth")
             }
-
-            Button {
+            dockButton("square.grid.2x2", label: "Сцена") {
                 showEditor = true
-            } label: {
-                toolbarIcon("wand.and.stars", label: "Сцена")
             }
-
-            Button {
+            dockButton(
+                bridgeClient.isConnected ? "dot.radiowaves.left.and.right" : "wifi.slash",
+                label: "Мост",
+                isHighlighted: bridgeClient.isConnected
+            ) {
                 showBridge = true
-            } label: {
-                toolbarIcon(
-                    bridgeClient.isConnected ? "antenna.radiowaves.left.and.right" : "wifi.slash",
-                    label: "Мост",
-                    tint: bridgeClient.isConnected ? .green : .white
-                )
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private func toolbarIcon(_ systemName: String, label: String, tint: Color = .white) -> some View {
-        VStack(spacing: 2) {
-            Image(systemName: systemName)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(tint)
-            Text(label)
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(.white.opacity(0.85))
+    private func dockButton(
+        _ systemName: String,
+        label: String,
+        isHighlighted: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: systemName)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(isHighlighted ? .black : .white)
+                Text(label)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(isHighlighted ? .black.opacity(0.85) : .white.opacity(0.75))
+            }
+            .frame(width: 60, height: 42)
+            .background(isHighlighted ? Color.white : Color.clear, in: RoundedRectangle(cornerRadius: 10))
         }
-        .frame(width: 54)
     }
 }
