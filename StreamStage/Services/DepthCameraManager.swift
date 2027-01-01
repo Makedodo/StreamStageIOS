@@ -32,8 +32,6 @@ enum CameraSide: String {
     }
 }
 
-/// Управляет камерой TrueDepth (фронтальная) и LiDAR (задняя),
-/// синхронизирует RGB + карту глубины и отдаёт вырезанный кадр человека.
 final class DepthCameraManager: NSObject, ObservableObject {
     @Published var cutoutImage: CGImage?
     @Published var activeCamera: CameraSide = .frontTrueDepth
@@ -135,10 +133,16 @@ final class DepthCameraManager: NSObject, ObservableObject {
 
     private func configureSession(for side: CameraSide) {
         session.beginConfiguration()
-        session.sessionPreset = .hd1280x720
+
+        if session.canSetSessionPreset(.hd1280x720) {
+            session.sessionPreset = .hd1280x720
+        } else if session.canSetSessionPreset(.high) {
+            session.sessionPreset = .high
+        }
 
         session.inputs.forEach { session.removeInput($0) }
         session.outputs.forEach { session.removeOutput($0) }
+        videoOutput.setSampleBufferDelegate(nil, queue: nil)
         synchronizer = nil
 
         guard let found = discoverDevice(for: side) else {
@@ -176,11 +180,16 @@ final class DepthCameraManager: NSObject, ObservableObject {
             depthOutput.isFilteringEnabled = true
             depthOutput.alwaysDiscardsLateDepthData = true
             session.addOutput(depthOutput)
-            depthEnabled = !found.device.activeFormat.supportedDepthDataFormats.isEmpty
-            if depthEnabled, let bestFormat = selectDepthFormat(for: found.device) {
-                try? found.device.lockForConfiguration()
-                found.device.activeDepthDataFormat = bestFormat
-                found.device.unlockForConfiguration()
+            let supportedDepth = found.device.activeFormat.supportedDepthDataFormats
+            if !supportedDepth.isEmpty, let bestFormat = selectDepthFormat(for: found.device) {
+                do {
+                    try found.device.lockForConfiguration()
+                    defer { found.device.unlockForConfiguration() }
+                    found.device.activeDepthDataFormat = bestFormat
+                    depthEnabled = true
+                } catch {
+                    depthEnabled = false
+                }
             }
         }
 
@@ -189,6 +198,7 @@ final class DepthCameraManager: NSObject, ObservableObject {
                 videoConnection.videoRotationAngle = 90
             }
             if videoConnection.isVideoMirroringSupported {
+                videoConnection.automaticallyAdjustsVideoMirroring = false
                 videoConnection.isVideoMirrored = (side == .frontTrueDepth)
             }
         }
@@ -197,6 +207,7 @@ final class DepthCameraManager: NSObject, ObservableObject {
                 depthConnection.videoRotationAngle = 90
             }
             if depthConnection.isVideoMirroringSupported {
+                depthConnection.automaticallyAdjustsVideoMirroring = false
                 depthConnection.isVideoMirrored = (side == .frontTrueDepth)
             }
         }
@@ -296,6 +307,7 @@ final class DepthCameraManager: NSObject, ObservableObject {
         let depthBuffer = converted.depthDataMap
         let width = CVPixelBufferGetWidth(depthBuffer)
         let height = CVPixelBufferGetHeight(depthBuffer)
+        guard width > 0, height > 0 else { return nil }
 
         CVPixelBufferLockBaseAddress(depthBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(depthBuffer, .readOnly) }
