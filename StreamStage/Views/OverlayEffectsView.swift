@@ -9,7 +9,6 @@ struct GlassSmashOverlay: View {
             ZStack {
                 Color.white.opacity(impactFlash)
 
-                // Двухслойные трещины: тёмная глубина + острый белый блик
                 Canvas { ctx, size in
                     let center = CGPoint(x: size.width * 0.51, y: size.height * 0.40)
                     let rays: [(Double, CGFloat)] = [
@@ -20,9 +19,18 @@ struct GlassSmashOverlay: View {
 
                     for (angle, scale) in rays {
                         let len = max(size.width, size.height) * scale
-                        let p1 = CGPoint(x: center.x + cos(angle + 0.07) * len * 0.28, y: center.y + sin(angle + 0.07) * len * 0.28)
-                        let p2 = CGPoint(x: center.x + cos(angle - 0.05) * len * 0.62, y: center.y + sin(angle - 0.05) * len * 0.62)
-                        let p3 = CGPoint(x: center.x + cos(angle + 0.03) * len, y: center.y + sin(angle + 0.03) * len)
+                        let p1 = CGPoint(
+                            x: center.x + CGFloat(cos(angle + 0.07)) * len * 0.28,
+                            y: center.y + CGFloat(sin(angle + 0.07)) * len * 0.28
+                        )
+                        let p2 = CGPoint(
+                            x: center.x + CGFloat(cos(angle - 0.05)) * len * 0.62,
+                            y: center.y + CGFloat(sin(angle - 0.05)) * len * 0.62
+                        )
+                        let p3 = CGPoint(
+                            x: center.x + CGFloat(cos(angle + 0.03)) * len,
+                            y: center.y + CGFloat(sin(angle + 0.03)) * len
+                        )
 
                         var crack = Path()
                         crack.move(to: center)
@@ -33,10 +41,12 @@ struct GlassSmashOverlay: View {
                         ctx.stroke(crack, with: .color(.black.opacity(0.62)), lineWidth: 3.4)
                         ctx.stroke(crack, with: .color(.white.opacity(0.92)), lineWidth: 1.4)
 
-                        // Мелкое ответвление
                         var branch = Path()
                         branch.move(to: p1)
-                        branch.addLine(to: CGPoint(x: p1.x + cos(angle + 0.55) * 46, y: p1.y + sin(angle + 0.55) * 46))
+                        branch.addLine(to: CGPoint(
+                            x: p1.x + CGFloat(cos(angle + 0.55)) * 46,
+                            y: p1.y + CGFloat(sin(angle + 0.55)) * 46
+                        ))
                         ctx.stroke(branch, with: .color(.white.opacity(0.7)), lineWidth: 1.0)
                     }
 
@@ -47,7 +57,6 @@ struct GlassSmashOverlay: View {
                     }
                 }
 
-                // Разлетающиеся стеклянные осколки
                 ForEach(0..<10, id: \.self) { i in
                     let angle = Double(i) * (2.0 * .pi / 10.0) + 0.25
                     let dist = shardProgress * CGFloat(90 + (i % 3) * 55)
@@ -56,8 +65,8 @@ struct GlassSmashOverlay: View {
                         .frame(width: CGFloat(10 + (i % 4) * 5), height: CGFloat(14 + (i % 3) * 6))
                         .rotationEffect(.degrees(Double(shardProgress) * Double(i % 2 == 0 ? 220 : -190)))
                         .position(
-                            x: geo.size.width * 0.51 + cos(angle) * dist,
-                            y: geo.size.height * 0.40 + sin(angle) * dist + shardProgress * shardProgress * 180
+                            x: geo.size.width * 0.51 + CGFloat(cos(angle)) * dist,
+                            y: geo.size.height * 0.40 + CGFloat(sin(angle)) * dist + shardProgress * shardProgress * 180
                         )
                 }
             }
