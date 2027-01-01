@@ -25,6 +25,24 @@ targets:
           - "**/*.md"
     info:
       path: StreamStage/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: ru
+        CFBundleDisplayName: StreamStage
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSCameraUsageDescription: "Камера с датчиками TrueDepth и LiDAR используется для вырезания фона в реальном времени во время интерактивного стрима."
+        NSMicrophoneUsageDescription: "Микрофон нужен для захвата голоса во время трансляций."
+        NSLocalNetworkUsageDescription: "Локальная сеть нужна для подключения к WebSocket-мосту событий (TikTok, Twitch, YouTube)."
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities:
+          - arm64
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIUserInterfaceStyle: Dark
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.maxrus.streamstage.app
